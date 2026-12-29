@@ -1,87 +1,47 @@
 
-name: Build YouTube Auto Skip APK
-
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Configure Android SDK
+      - name: Extract and repair Android resources
         shell: bash
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager | head -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found"
-            exit 1
-          fi
-
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          yes | "$SDKMANAGER" --licenses || true
-
-          "$SDKMANAGER" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "platform-tools"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.10.2'
-
-      
-      - name: Extract project
         run: |
           unzip -q YouTubeAutoSkip-source.zip -d source
 
           PROJECT="source/YouTubeAutoSkip"
+          RES="$PROJECT/app/src/main/res"
 
           test -f "$PROJECT/app/build.gradle.kts"
 
-          XML="$PROJECT/app/src/main/res/xml/accessibility_service_config.xml"
+          mkdir -p "$RES/values" "$RES/xml"
 
-          sed -i 's|android:description="Detects and taps YouTube.s visible Skip ad button."|android:description="@string/accessibility_service_description"|' "$XML"
-
-          cat > "$PROJECT/app/src/main/res/values/strings.xml" <<'EOF'
+          cat > "$RES/values/styles.xml" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <string name="accessibility_service_description">Detects and taps YouTube's visible Skip ad button.</string>
+              <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+                  <item name="android:fontFamily">sans</item>
+                  <item name="android:colorAccent">#D32F2F</item>
+                  <item name="android:statusBarColor">#202124</item>
+                  <item name="android:navigationBarColor">#202124</item>
+              </style>
           </resources>
+          EOF
+
+          cat > "$RES/values/strings.xml" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="accessibility_service_description">Detects and taps YouTube\'s visible Skip ad button.</string>
+          </resources>
+          EOF
+
+          cat > "$RES/xml/accessibility_service_config.xml" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowContentChanged|typeWindowStateChanged|typeViewScrolled"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:notificationTimeout="150"
+              android:canRetrieveWindowContent="true"
+              android:description="@string/accessibility_service_description"
+              android:packageNames="com.google.android.youtube"
+              android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows" />
           EOF
 
           echo "sdk.dir=$ANDROID_HOME" > "$PROJECT/local.properties"
 
-      - name: Build APK
-        run: |
-          gradle -p source/YouTubeAutoSkip \
-            --no-daemon assembleDebug
-
-      - name: Verify APK
-        run: |
-          test -f source/YouTubeAutoSkip/app/build/outputs/apk/debug/app-debug.apk
-          ls -lh source/YouTubeAutoSkip/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: YouTubeAutoSkip-APK
-          path: source/YouTubeAutoSkip/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          echo "Android resources repaired."
