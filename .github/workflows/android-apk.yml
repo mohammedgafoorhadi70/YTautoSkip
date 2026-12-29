@@ -1,13 +1,91 @@
 
+name: Build YouTube Auto Skip APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/android-apk.yml"
+      - "YouTubeAutoSkip-source.zip"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            echo "ANDROID_HOME is not configured on this runner."
+            exit 1
+          fi
+
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -f "$SDKMANAGER" ]; then
+            echo "Android SDK command-line tools not found."
+            find "$ANDROID_HOME" -maxdepth 4 -name sdkmanager -type f
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Verify source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -f "YouTubeAutoSkip-source.zip" ]; then
+            echo "ERROR: YouTubeAutoSkip-source.zip was not found."
+            exit 1
+          fi
+
+          echo "Source ZIP found."
+          unzip -l YouTubeAutoSkip-source.zip | head -40
+
       - name: Extract and repair Android resources
         shell: bash
         run: |
+          set -euo pipefail
+
+          mkdir -p source
           unzip -q YouTubeAutoSkip-source.zip -d source
 
           PROJECT="source/YouTubeAutoSkip"
           RES="$PROJECT/app/src/main/res"
 
-          test -f "$PROJECT/app/build.gradle.kts"
+          if [ ! -f "$PROJECT/app/build.gradle.kts" ]; then
+            echo "ERROR: app/build.gradle.kts was not found."
+            find source -maxdepth 4 -type f | head -100
+            exit 1
+          fi
 
           mkdir -p "$RES/values" "$RES/xml"
 
@@ -26,7 +104,7 @@
           cat > "$RES/values/strings.xml" <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <string name="accessibility_service_description">Detects and taps YouTube\'s visible Skip ad button.</string>
+              <string name="accessibility_service_description">Detects and taps the visible YouTube Skip ad button.</string>
           </resources>
           EOF
 
@@ -44,4 +122,50 @@
 
           echo "sdk.dir=$ANDROID_HOME" > "$PROJECT/local.properties"
 
-          echo "Android resources repaired."
+          echo "Android resource files repaired."
+
+          echo "Checking generated XML files..."
+          cat "$RES/values/styles.xml"
+          cat "$RES/values/strings.xml"
+          cat "$RES/xml/accessibility_service_config.xml"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        shell: bash
+        working-directory: source/YouTubeAutoSkip
+        run: |
+          set -euo pipefail
+
+          if [ ! -f "./gradlew" ]; then
+            echo "ERROR: Gradle wrapper not found."
+            exit 1
+          fi
+
+          chmod +x ./gradlew
+          ./gradlew --no-daemon clean assembleDebug
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK="source/YouTubeAutoSkip/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK was not generated."
+            find source/YouTubeAutoSkip/app/build/outputs -type f || true
+            exit 1
+          fi
+
+          echo "APK successfully generated."
+          ls -lh "$APK"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YouTube-Auto-Skip-APK
+          path: source/YouTubeAutoSkip/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
