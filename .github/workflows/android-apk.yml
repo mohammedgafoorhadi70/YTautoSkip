@@ -48,11 +48,26 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      
       - name: Extract project
         run: |
           unzip -q YouTubeAutoSkip-source.zip -d source
-          test -f source/YouTubeAutoSkip/app/build.gradle.kts
-          echo "sdk.dir=$ANDROID_HOME" > source/YouTubeAutoSkip/local.properties
+
+          PROJECT="source/YouTubeAutoSkip"
+
+          test -f "$PROJECT/app/build.gradle.kts"
+
+          XML="$PROJECT/app/src/main/res/xml/accessibility_service_config.xml"
+
+          sed -i 's|android:description="Detects and taps YouTube.s visible Skip ad button."|android:description="@string/accessibility_service_description"|' "$XML"
+
+          cat > "$PROJECT/app/src/main/res/values/strings.xml" <<'EOF'
+          <resources>
+              <string name="accessibility_service_description">Detects and taps YouTube's visible Skip ad button.</string>
+          </resources>
+          EOF
+
+          echo "sdk.dir=$ANDROID_HOME" > "$PROJECT/local.properties"
 
       - name: Build APK
         run: |
