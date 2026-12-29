@@ -23,20 +23,25 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK components
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
 
-      - name: Extract Android project
+      - name: Extract project
         run: |
           unzip -q YouTubeAutoSkip-source.zip -d source
           test -f source/YouTubeAutoSkip/app/build.gradle.kts
+          echo "sdk.dir=$ANDROID_HOME" > source/YouTubeAutoSkip/local.properties
 
-      - name: Build debug APK
+      - name: Compile APK
         run: |
           gradle -p source/YouTubeAutoSkip \
             --no-daemon assembleDebug
