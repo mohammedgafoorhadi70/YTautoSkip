@@ -58,6 +58,7 @@ jobs:
           set -euo pipefail
 
           test -f YouTubeAutoSkip-source.zip
+
           mkdir -p source
           unzip -q YouTubeAutoSkip-source.zip -d source
 
@@ -67,18 +68,20 @@ jobs:
           test -f "$PROJECT/build.gradle.kts"
           test -f "$PROJECT/app/build.gradle.kts"
 
-          echo "Project extracted successfully."
-          find "$PROJECT" -maxdepth 3 -type f
+          echo "Android project extracted successfully."
 
-      - name: Repair Android resources
+      - name: Repair Android resources and JVM configuration
         shell: bash
         run: |
           set -euo pipefail
 
-          RES="source/YouTubeAutoSkip/app/src/main/res"
+          PROJECT="source/YouTubeAutoSkip"
+          RES="$PROJECT/app/src/main/res"
+          APP_GRADLE="$PROJECT/app/build.gradle.kts"
 
           mkdir -p "$RES/values" "$RES/xml"
 
+          # Repair application theme
           cat > "$RES/values/styles.xml" <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
@@ -91,6 +94,7 @@ jobs:
           </resources>
           EOF
 
+          # Repair accessibility description
           cat > "$RES/values/strings.xml" <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
@@ -98,6 +102,7 @@ jobs:
           </resources>
           EOF
 
+          # Repair accessibility service configuration
           cat > "$RES/xml/accessibility_service_config.xml" <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
@@ -110,27 +115,59 @@ jobs:
               android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows" />
           EOF
 
-          echo "sdk.dir=$ANDROID_HOME" > source/YouTubeAutoSkip/local.properties
+          # Configure Android SDK location
+          echo "sdk.dir=$ANDROID_HOME" > "$PROJECT/local.properties"
 
-          echo "Resources repaired."
+          # Configure Java and Kotlin to use the same JVM target
+          cat >> "$APP_GRADLE" <<'EOF'
+
+          android {
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+
+          tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+              compilerOptions {
+                  jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+              }
+          }
+          EOF
+
+          echo "Android resources repaired."
+          echo "Java and Kotlin JVM targets configured to 17."
+
+          echo "Checking Gradle configuration..."
+          cat "$APP_GRADLE"
 
       - name: Set up Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
 
-      - name: Build APK
+      - name: Validate project configuration
         shell: bash
         working-directory: source/YouTubeAutoSkip
         run: |
           set -euo pipefail
 
-          echo "Gradle version:"
           gradle --version
+          gradle --no-daemon tasks --all
 
-          echo "Starting Android build..."
+      - name: Build debug APK
+        shell: bash
+        working-directory: source/YouTubeAutoSkip
+        run: |
+          set -euo pipefail
 
-          gradle --no-daemon clean assembleDebug
+          echo "Starting APK compilation..."
+
+          gradle \
+            --no-daemon \
+            --stacktrace \
+            clean \
+            assembleDebug
 
       - name: Verify APK
         shell: bash
@@ -140,15 +177,15 @@ jobs:
           APK="source/YouTubeAutoSkip/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "APK was not generated."
-            find source/YouTubeAutoSkip/app/build -type f | head -100
+            echo "ERROR: APK was not generated."
+            find source/YouTubeAutoSkip/app/build -type f || true
             exit 1
           fi
 
           echo "APK BUILD SUCCESSFUL"
           ls -lh "$APK"
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: YouTube-Auto-Skip-APK
